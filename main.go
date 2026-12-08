@@ -25,6 +25,7 @@ const (
 	TIMER_CLIPRESTORE   = 4
 	TIMER_PREVIEW       = 10
 	TIMER_PREVIEW_RETRY = 11
+	TIMER_FILE          = 12
 	CF_UNICODETEXT      = 13
 )
 
@@ -71,6 +72,8 @@ var (
 	previewRetry  int
 	uiFont        uintptr
 	previewImages map[int]string
+	fileModTime   time.Time
+	fileSize      int64
 )
 
 func messageBox(text string) {
@@ -217,6 +220,7 @@ func setup() {
 	pSetFocus.Call(hCode)
 	pSetTimer.Call(hwndMain, TIMER_POLL, 300, 0)
 	pSetTimer.Call(hwndMain, TIMER_PREVIEW, 150, 0)
+	pSetTimer.Call(hwndMain, TIMER_FILE, 1000, 0)
 }
 
 func setDefaultFormat(h uintptr, face string, pt int, color uintptr) {
@@ -277,6 +281,8 @@ func wndProc(hwnd, msg, wp, lp uintptr) uintptr {
 			pollText()
 		case TIMER_PREVIEW:
 			pollPreview()
+		case TIMER_FILE:
+			pollFile()
 		case TIMER_PREVIEW_RETRY:
 			pKillTimer.Call(hwnd, TIMER_PREVIEW_RETRY)
 			renderPreview()
@@ -484,6 +490,10 @@ func loadFile() {
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	setText(hCode, text)
 	docDir = filepath.Dir(filePath)
+	if info, err := os.Stat(filePath); err == nil {
+		fileModTime = info.ModTime()
+		fileSize = info.Size()
+	}
 	lastSeen = text
 	savedText = text
 	srcText = text
@@ -598,7 +608,62 @@ func saveFile() {
 	}
 	isDirty = false
 	savedText = text
+	if info, err := os.Stat(filePath); err == nil {
+		fileModTime = info.ModTime()
+		fileSize = info.Size()
+	}
 	updateTitle()
+}
+
+// pollFile reloads the document when it was changed by another program.
+func pollFile() {
+	if filePath == "" {
+		return
+	}
+	info, err := os.Stat(filePath)
+	if err != nil {
+		dbg("pollFile: stat error %v", err)
+		return
+	}
+	if info.ModTime().Equal(fileModTime) && info.Size() == fileSize {
+		return
+	}
+	if isDirty {
+		r, _, _ := pMessageBoxW.Call(
+			hwndMain,
+			uintptr(unsafe.Pointer(utf16Ptr("The file changed on disk. Reload it and discard local changes?"))),
+			uintptr(unsafe.Pointer(utf16Ptr("QuickMD"))),
+			uintptr(MB_YESNO|MB_ICONQUESTION),
+		)
+		if r != IDYES {
+			fileModTime = info.ModTime()
+			fileSize = info.Size()
+			return
+		}
+	}
+	fileModTime = info.ModTime()
+	fileSize = info.Size()
+	reloadFile()
+}
+
+func reloadFile() {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return
+	}
+	text := strings.TrimPrefix(string(data), "\ufeff")
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	setText(hCode, text)
+	srcText = text
+	lastSeen = text
+	savedText = text
+	lastEdit = time.Now()
+	isDirty = false
+	undoStack = nil
+	redoStack = nil
+	updateTitle()
+	renderPreview()
+	dbg("reloaded from disk: %s", filePath)
 }
 
 func pollText() {

@@ -51,6 +51,9 @@ single ~2 MB Win32 executable written in Go: the window is ready in **~150 ms**.
 - `Ctrl+Z` / `Ctrl+Y` — undo and redo (snapshot-based, because RichEdit's own undo
   is lost when the preview is re-rendered).
 - Autosave ~1 s after the last edit, `Ctrl+S`, save on close, atomic writes.
+- Auto-reload: when the file is changed on disk by another program, QuickMD
+  reloads it within a second. If there are unsaved local edits, it asks first
+  so they are not lost.
 - Dark theme, DPI-aware, embedded icon, no runtime dependencies.
 
 ## Build
